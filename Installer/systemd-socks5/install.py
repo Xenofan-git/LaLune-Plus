@@ -44,13 +44,42 @@ def endpoint(value):
     return iface, str(address), str(network)
 
 
-def render(endpoints, port):
+def render(endpoints, port, udp=False):
     if not 1024 <= port <= 65535:
         raise ValueError('port must be 1024–65535')
     if len({it[0] for it in endpoints}) != len(endpoints) or len({it[1] for it in endpoints}) != len(endpoints):
         raise ValueError('duplicate interface or address')
     result = {}
     labels = []
+    broker = PREFIX + "udp-broker"
+    def binding(iface, address, network):
+        return f"{iface},{address},{port},{network}"
+    if udp:
+        arguments = " ".join(binding(*x) for x in endpoints)
+        result[broker + ".socket"] = MARKER + f"""[Unit]
+Description=LaLune private UDP FD broker
+[Socket]
+ListenStream=/run/lalune-socks5-udp-broker.sock
+SocketMode=0600
+Accept=yes
+MaxConnections=64
+RemoveOnStop=yes
+[Install]
+WantedBy=sockets.target
+"""
+        result[broker + "@.service"] = MARKER + f"""[Service]
+Type=exec
+ExecStart=/usr/bin/python3 {LIB}/udp_bridge.py broker {arguments}
+StandardInput=socket
+StandardOutput=socket
+StandardError=journal
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+ProtectSystem=strict
+ProtectHome=yes
+RestrictAddressFamilies=AF_UNIX AF_INET
+RestrictSUIDSGID=yes
+"""
     for i, (iface, address, network) in enumerate(endpoints):
         name = f'{PREFIX}{i}'
         result[name + '.socket'] = MARKER + f'''[Unit]
@@ -67,15 +96,17 @@ IPAddressAllow={network}
 [Install]
 WantedBy=sockets.target
 '''
+        extra = f"Requires={broker}.socket\nAfter={broker}.socket\n" if udp else ""
+        command = f"{LIB}/udp_bridge.py relay {binding(iface,address,network)}" if udp else f"{LIB}/relay.py {network}"
         result[name + '@.service'] = MARKER + f'''[Unit]
 Description=LaLune namespace SOCKS5 relay
 After={BACKEND}
 BindsTo={BACKEND}
 JoinsNamespaceOf={BACKEND}
-[Service]
+{extra}[Service]
 Type=exec
 PrivateNetwork=yes
-ExecStart=/usr/bin/python3 {LIB}/relay.py {network}
+ExecStart=/usr/bin/python3 {command}
 StandardInput=socket
 StandardOutput=socket
 StandardError=journal
@@ -91,7 +122,7 @@ RestrictSUIDSGID=yes
     html = ('<section aria-label="Входящий SOCKS5"><div class="section-header">'
             '<h3>Входящий SOCKS5</h3>' + f'<span class="tag">{port}</span></div>'
             '<p class="muted">Только при подключённом VPN и включённом SOCKS5. '
-            'Без пароля, исключительно в разрешённых сетях. TCP CONNECT.</p><ul>' + ''.join(labels) + '</ul></section>')
+            'Без пароля, исключительно в разрешённых сетях. ' + ('TCP CONNECT, UDP IPv4.</p><ul>' if udp else 'TCP CONNECT.</p><ul>') + ''.join(labels) + '</ul></section>')
     marker = '<p id="vpn-message" class="message" role="status"></p>'
     result['panel.inc'] = (MARKER + 'proxy_set_header Accept-Encoding "";\nsub_filter_once on;\n'
                            f"sub_filter '{marker}' '{marker}{html}';\n")
@@ -102,7 +133,7 @@ def run(*args, capture=False):
     return subprocess.run(args, check=True, text=True, capture_output=capture).stdout if capture else subprocess.run(args, check=True)
 
 
-def preflight(endpoints, port):
+def preflight(endpoints, port, udp=False):
     if os.geteuid() != 0:
         raise RuntimeError('run as root')
     for exe in ('/usr/bin/python3', '/usr/bin/socat', '/usr/bin/curl', '/usr/bin/systemctl', '/usr/sbin/ip', '/usr/bin/ss'):
@@ -120,6 +151,8 @@ def preflight(endpoints, port):
     st = CONTROL.lstat()
     if not stat.S_ISSOCK(st.st_mode) or st.st_uid != 0 or st.st_mode & 0o007:
         raise RuntimeError('control socket must be root-owned and not world-accessible')
+    if udp and (pathlib.Path("/run/lalune-socks5-udp-broker.sock").exists() or pathlib.Path("/run/lalune-socks5-udp-broker.sock").is_symlink()):
+        raise RuntimeError("UDP broker path already in use")
     for iface, address, _ in endpoints:
         info = json.loads(run('ip', '-j', '-4', 'addr', 'show', 'dev', iface, capture=True))
         if not any(a.get('local') == address for i in info for a in i.get('addr_info', [])):
@@ -128,7 +161,7 @@ def preflight(endpoints, port):
         raise RuntimeError('port already in use; no existing listener was modified')
 
 
-def install(endpoints, port, files):
+def install(endpoints, port, files, udp=False):
     if os.geteuid() != 0:
         raise RuntimeError('run as root')
     fd = os.open('/run/lock/lalune-share-socks5.lock', os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
@@ -137,16 +170,18 @@ def install(endpoints, port, files):
         if not stat.S_ISREG(info.st_mode) or info.st_uid != 0 or info.st_mode & 0o077:
             raise RuntimeError('unsafe lock file')
         fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        install_locked(endpoints, port, files)
+        install_locked(endpoints, port, files, udp)
     finally:
         os.close(fd)
 
 
-def install_locked(endpoints, port, files):
-    preflight(endpoints, port)
+def install_locked(endpoints, port, files, udp=False):
+    preflight(endpoints, port, udp)
     targets = {UNIT_DIR / k: v for k, v in files.items() if k != 'panel.inc'}
     targets[SNIPPET] = files['panel.inc']
     targets[LIB / 'relay.py'] = pathlib.Path(__file__).with_name('relay.py').read_text()
+    if udp:
+        targets[LIB / 'udp_bridge.py'] = pathlib.Path(__file__).with_name('udp_bridge.py').read_text()
     # Refuse to overwrite any existing setup, including prior unmanaged T6 units.
     if any(p.exists() or p.is_symlink() for p in targets):
         raise RuntimeError('existing files found; refusing overwrite (remove only the previous extension explicitly)')
@@ -188,18 +223,21 @@ def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument('--endpoint', action='append', default=[], metavar='IFACE=IP,CIDR')
     p.add_argument('--port', type=int, default=1085)
+    p.add_argument('--udp', action='store_true', help='enable tunneled IPv4 UDP ASSOCIATE (requires Linux FD transfer and SO_BINDTODEVICE)')
     p.add_argument('--render', type=pathlib.Path, help='generate files only; no system changes')
     args = p.parse_args()
     try:
         endpoints = [endpoint(v) for v in (args.endpoint or ['lo=127.0.0.1,127.0.0.0/8'])]
-        files = render(endpoints, args.port)
+        files = render(endpoints, args.port, args.udp)
         if args.render:
             args.render.mkdir(parents=True, exist_ok=False)
             for name, content in files.items():
                 (args.render / name).write_text(content)
             shutil.copyfile(pathlib.Path(__file__).with_name('relay.py'), args.render / 'relay.py')
+            if args.udp:
+                shutil.copyfile(pathlib.Path(__file__).with_name('udp_bridge.py'), args.render / 'udp_bridge.py')
         else:
-            install(endpoints, args.port, files)
+            install(endpoints, args.port, files, args.udp)
     except (ValueError, RuntimeError, OSError, subprocess.SubprocessError) as e:
         p.exit(1, f'ERROR: {e}\n')
 

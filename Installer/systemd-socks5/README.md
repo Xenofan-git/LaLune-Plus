@@ -1,12 +1,24 @@
 # Stable incoming SOCKS5 · LaLune router / Linux systemd
 
-This add-on is for the isolated LaLune router backend, as used on Debian ARM64. It does **not** install a VPN core or implement a second proxy protocol. It publishes the existing TCP CONNECT SOCKS5 service on a predictable port (1085 by default), even when the internal listener changes on reconnect. The backend still controls routes and the VPN. The relay never opens a direct destination connection itself.
+This add-on is for the isolated LaLune router backend, as used on Debian ARM64. It does **not** install a VPN core or implement a second proxy protocol. It publishes the existing TCP CONNECT SOCKS5 service (with optional IPv4 UDP ASSOCIATE) on a predictable port (1085 by default), even when the internal listener changes on reconnect. The backend still controls routes and the VPN. In UDP mode all destination sockets are bound to the existing VPN TUN, not the physical uplink.
 
 ## Requirements
 
 - A working Linux systemd installation of `lalune-router.service` with `PrivateNetwork=yes` and a separate network namespace. The backend's Unix control socket must be `/run/lalune-router/panel.sock`, root-owned and not world-accessible. Its `/vpn/status` must return `connected` and `socks5Port` (upstream version 1.1.6 tested).
 - `python3`, `curl`, `socat`, `iproute2`. Enable the existing **Share VPN / SOCKS5** setting in the LaLune panel. This is not a clean Linux/OpenWRT installer for the underlying router backend; that must already be installed and configured.
-- Private, trusted IPv4 networks only. No password is used, so do not enable a WAN port forward or attach an untrusted guest network. Restrict tailnet ACLs separately; a permitted tailnet subnet is not a substitute for an ACL. This add-on supports TCP CONNECT, not UDP ASSOCIATE.
+- Private, trusted IPv4 networks only. No password is used, so do not enable a WAN port forward or attach an untrusted guest network. Restrict tailnet ACLs separately; a permitted tailnet subnet is not a substitute for an ACL. TCP is the default. Use the optional UDP mode below for IPv4 UDP ASSOCIATE.
+
+## UDP ASSOCIATE (optional)
+
+On Linux with FD passing, SO_BINDTODEVICE and SO_NETNS_COOKIE support, use:
+
+```sh
+sudo python3 Installer/systemd-socks5/install.py --udp
+```
+
+Add the same explicit private endpoint arguments for LAN/tailnet access. This is still the existing VPN core and TUN (`lalune0`); the root-only Unix FD broker merely creates an interface-bound receive socket in the host namespace. The per-connection relay in the isolated backend namespace sends UDP through the TUN and resolves domain destinations using the VPN-provided DNS servers. The association ends when TCP closes; sources and ports are pinned, replies must match contacted targets, and fragmented SOCKS5/IPv6/private UDP destinations are refused. No direct fallback is installed. UDP naturally may lose packets; QUIC, large datagrams, reconnect and Wi-Fi client operation have not been independently accepted. Do not expose ephemeral UDP relay ports to the public Internet.
+
+For a previous installation use a reviewed upgrade with backed-up unit files; this installer still refuses to overwrite an existing deployment. In UDP mode removal also requires stopping/disabling the generated broker socket, stopping its per-connection services, and removing its units and `udp_bridge.py`. Do not remove the backend.
 
 ## Install
 
@@ -46,3 +58,8 @@ Compare the result with your intended VPN egress, not the host IP. Test from ano
 ## Приёмка
 
 На Debian 13 ARM64 испытана реальная установка дополнения на временный loopback-порт, проверка HTTP через SOCKS5, отказ при повторной установке на занятый порт и удаление тестового дополнения. Рабочий backend и его прежний прокси не перезапускались. Обычная установка на чистое устройство, AMD64, перезагрузка хоста, реальный обрыв туннеля и внешняя проверка отказа неавторизованным клиентам пока не подтверждены. Unit-тесты: `python3 -m unittest discover -s Installer/systemd-socks5/tests -v`.
+
+
+### UDP acceptance · 2026-12-22
+
+Real Debian ARM64 isolated backend on the existing TUN: IPv4 UDP DNS, domain destination, source-port pinning, association close and TCP CONNECT passed at a temporary loopback entry and subsequently port 1085. One initial production domain query timed out, so the change was automatically rolled back; the unchanged code then passed the full repeat. Actual isolated Mihomo SOCKS5 client with UDP enabled: 5/5 DNS replies; TCP HTTPS verified. Tailnet client: 3/3 replies; LAN client: 2/3 (one timeout). No claim of loss-free UDP. Existing backend and other application processes were not restarted. The optional portable installer has render/unit coverage; a clean-system UDP installation and reboot have not yet been accepted. No full release was created.
