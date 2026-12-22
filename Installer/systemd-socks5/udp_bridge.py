@@ -15,6 +15,7 @@ import select
 import socket
 import struct
 import subprocess
+import sys
 import time
 
 BROKER = "/run/lalune-socks5-udp-broker.sock"
@@ -52,7 +53,8 @@ def tun_state():
     p = active()
     c = status_json("/vpn/tunconf")
     address = str(ipaddress.IPv4Interface(c["ip"]).ip)
-    dns = str(ipaddress.IPv4Address(c["dns"]))
+    dns = tuple(str(ipaddress.IPv4Address(v.strip())) for v in c["dns"].split(",") if v.strip())
+    if not 1 <= len(dns) <= 4: raise ValueError("invalid VPN DNS list")
     idx = socket.if_nametoindex(TUN)
     if not idx:
         raise ValueError("TUN unavailable")
@@ -191,7 +193,7 @@ def parse_udp(data):
     if not port: raise ValueError("bad destination port")
     return host,port,data[off+2:],domain
 
-def dns_query(dns, source, host):
+def dns_query_one(dns, source, host):
     # Only the VPN-provided resolver, with the same explicit TUN binding.
     ident=secrets.token_bytes(2)
     labels=host.rstrip(".").encode("idna").split(b".")
@@ -227,6 +229,12 @@ def dns_query(dns, source, host):
         pos+=n
     raise ValueError("no IPv4 DNS result")
 
+def dns_query(dns, source, host):
+    for address in dns:
+        try: return dns_query_one(address, source, host)
+        except (ValueError, OSError): continue
+    raise ValueError("no response from VPN DNS")
+
 def udp_associate(client, req, state, broker=BROKER, resolve=dns_query, sock_factory=bound_udp, current=tun_state):
     if req[3]!=1:
         reply(client,8);return
@@ -240,7 +248,8 @@ def udp_associate(client, req, state, broker=BROKER, resolve=dns_query, sock_fac
             outgoing=sock_factory(TUN,state[1])
         except BaseException:
             incoming.close();raise
-    except (OSError,ValueError,EOFError):
+    except (OSError,ValueError,EOFError) as e:
+        print("UDP socket setup failed:",type(e).__name__,getattr(e,"errno",None),file=sys.stderr)
         reply(client,1);return
     with incoming,outgoing:
         reply(client,0,incoming.getsockname())
@@ -297,7 +306,9 @@ def relay_request(client, endpoint_value):
         tcp_connect(client,req,p)
     elif req[1]==3:
         try:state=tun_state()
-        except (ValueError,OSError,KeyError,subprocess.SubprocessError):reply(client,1);return
+        except (ValueError,OSError,KeyError,subprocess.SubprocessError) as e:
+            print("VPN UDP state unavailable:",type(e).__name__,getattr(e,"errno",None),file=sys.stderr)
+            reply(client,1);return
         udp_associate(client,req,state)
     else:reply(client,7)
 
@@ -311,8 +322,9 @@ def main():
             if a.mode=="broker":broker_request(incoming,[endpoint(x) for x in a.endpoint])
             elif len(a.endpoint)==1:relay_request(incoming,a.endpoint[0])
             else:raise ValueError("one relay endpoint required")
-    except (ValueError,EOFError,OSError,KeyError,subprocess.SubprocessError):
-        # Do not log addresses or payloads. Normal disconnect is common.
+    except (ValueError,EOFError,OSError,KeyError,subprocess.SubprocessError) as e:
+        # Only fixed type/errno; no destinations or payloads.
+        if a.mode=="broker": print("UDP broker refusal:",type(e).__name__,getattr(e,"errno",None),file=sys.stderr)
         return
 
 if __name__=="__main__":main()
