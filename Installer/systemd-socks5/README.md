@@ -38,6 +38,8 @@ sudo python3 Installer/systemd-socks5/install.py \
   --endpoint tailscale0=100.80.50.10,100.64.0.0/10
 ```
 
+The TCP socket has a bounded total of 64 concurrent connections. The private loopback endpoint can use all 64 from 127.0.0.1, since a local gateway such as Mihomo aggregates its clients into that one source IP. LAN and tailnet endpoints keep the 16-per-source limit. This does not change source-network access restrictions or UDP broker behavior.
+
 Reserve the LAN address in DHCP. `--port` selects a different nonprivileged port. The installer refuses a busy port, absent or unisolated backend, untrusted control socket, public/broad source ranges, and existing managed files. It does not modify routes, DNS, firewall, the original backend or unrelated listeners. Socket activation binds each address and interface separately; the relay independently checks the accepted source address. New sessions are closed while the backend reports disconnected, and active relays stop when the reported internal port changes or becomes unavailable (periodic check, not an instantaneous kernel kill switch). Maintain the backend's own network isolation; this add-on does not certify its routing/kill-switch behavior.
 
 `--render /path/to/nonexistent-directory` generates the systemd units and panel snippet without changing the system. The installation stages files exclusively and cleans up its own newly created units/files on a reported installation failure.

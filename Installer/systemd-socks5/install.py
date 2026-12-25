@@ -82,6 +82,9 @@ RestrictSUIDSGID=yes
 """
     for i, (iface, address, network) in enumerate(endpoints):
         name = f'{PREFIX}{i}'
+        # A local gateway aggregates every client at 127.0.0.1. Allow it to
+        # use the existing bounded socket capacity; other peers retain 16.
+        source_limit = 64 if (iface, address, network) == ('lo', '127.0.0.1', '127.0.0.0/8') else 16
         result[name + '.socket'] = MARKER + f'''[Unit]
 Description=LaLune private SOCKS5 ({iface})
 [Socket]
@@ -90,7 +93,7 @@ BindToDevice={iface}
 FreeBind=yes
 Accept=yes
 MaxConnections=64
-MaxConnectionsPerSource=16
+MaxConnectionsPerSource={source_limit}
 IPAddressDeny=any
 IPAddressAllow={network}
 [Install]

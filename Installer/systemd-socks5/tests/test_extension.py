@@ -80,3 +80,16 @@ class Relay(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+class ConnectionLimitTests(unittest.TestCase):
+    def test_only_loopback_can_use_total_capacity(self):
+        endpoints = [installer.endpoint("lo=127.0.0.1,127.0.0.0/8"), installer.endpoint("eth0=192.168.50.10,192.168.50.0/24"), installer.endpoint("tailscale0=100.80.50.10,100.64.0.0/10")]
+        for udp in (False, True):
+            files = installer.render(endpoints, 1085, udp=udp)
+            for n, limit in enumerate((64, 16, 16)):
+                unit = files[f"lalune-share-socks5-{n}.socket"]
+                self.assertIn("MaxConnections=64\n", unit)
+                self.assertIn(f"MaxConnectionsPerSource={limit}\n", unit)
+                self.assertIn("IPAddressDeny=any\n", unit)
+                self.assertIn("IPAddressAllow="+endpoints[n][2]+"\n", unit)
