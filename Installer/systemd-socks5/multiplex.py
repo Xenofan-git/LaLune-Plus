@@ -312,8 +312,8 @@ def check_listener(sock,ep):
 
 
 class Relay:
-    def __init__(self,state,udp=False):
-        self.state,self.udp=state,udp
+    def __init__(self,state,udp=False,broker=bridge.BROKER):
+        self.state,self.udp,self.broker=state,udp,broker
         self.capacity=Capacity()
         self.tasks=set()
         # Only bounded descriptor and DNS helper work uses reusable threads.
@@ -328,7 +328,7 @@ class Relay:
             elif req[1]==1:
                 await while_active(tcp(client,req,snap[0]),snap,self.state)
             elif req[1]==3 and self.udp and snap[1]:
-                await while_active(udp(client,req,snap[1],self.helpers),snap,self.state)
+                await while_active(udp(client,req,snap[1],self.helpers,broker=self.broker),snap,self.state)
             else:
                 await reply(client,7 if req[1]!=3 or not self.udp else 1)
         except (EOFError,ValueError,OSError,asyncio.TimeoutError,KeyError):
@@ -384,9 +384,9 @@ def inherited():
     return [socket.socket(fileno=3+i) for i in range(n)]
 
 
-async def serve_broker(listener,endpoints):
+async def serve_broker(listener,endpoints,path=bridge.BROKER):
     if (listener.family != socket.AF_UNIX or listener.type != socket.SOCK_STREAM
-            or listener.getsockname()!=bridge.BROKER
+            or listener.getsockname()!=path
             or listener.getsockopt(socket.SOL_SOCKET,socket.SO_ACCEPTCONN)!=1):
         raise ValueError("unexpected broker listener")
     listener.setblocking(False)

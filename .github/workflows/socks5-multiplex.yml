@@ -1,0 +1,24 @@
+name: SOCKS5 multiplex relay
+on:
+  push:
+    paths:
+      - 'Installer/systemd-socks5/**'
+      - '.github/workflows/socks5-multiplex.yml'
+  pull_request:
+    paths:
+      - 'Installer/systemd-socks5/**'
+      - '.github/workflows/socks5-multiplex.yml'
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Unit, TCP and connection limit tests
+        run: sudo python3 -m unittest discover -s Installer/systemd-socks5/tests -v
+      - name: Native isolated TCP control, UDP descriptor handoff and VPN loss
+        run: sudo unshare -n -- python3 Installer/systemd-socks5/tests/native_namespace_fixture.py
+      - name: Render shared service files
+        run: |
+          python3 Installer/systemd-socks5/install.py --udp --multiplex --render /tmp/lalune-multiplex-preview
+          grep -q '^Accept=no$' /tmp/lalune-multiplex-preview/lalune-share-socks5-0.socket
+          test ! -e /tmp/lalune-multiplex-preview/lalune-share-socks5-0@.service
