@@ -65,3 +65,31 @@ Compare the result with your intended VPN egress, not the host IP. Test from ano
 ### UDP acceptance · 2026-12-22
 
 Real Debian ARM64 isolated backend on the existing TUN: IPv4 UDP DNS, domain destination, source-port pinning, association close and TCP CONNECT passed at a temporary loopback entry and subsequently port 1085. One initial production domain query timed out, so the change was automatically rolled back; the unchanged code then passed the full repeat. Actual isolated Mihomo SOCKS5 client with UDP enabled: 5/5 DNS replies; TCP HTTPS verified. Tailnet client: 3/3 replies; LAN client: 2/3 (one timeout). No claim of loss-free UDP. Existing backend and other application processes were not restarted. The optional portable installer has render/unit coverage; a clean-system UDP installation and reboot have not yet been accepted. No full release was created.
+
+
+### Experimental multiplex relay (clean install / test only)
+
+The optional `--multiplex` flag renders a different socket-activation design:
+all explicitly scoped listeners share one long-lived Python process. TCP and UDP
+sessions use asynchronous I/O; limited reusable helper threads perform Unix
+control queries, UDP descriptor handoff and VPN-only DNS. UDP descriptor brokering
+runs in one separate, host-network process, preserving the existing privileged
+boundary. The backend control status is fetched once per polling cycle for all
+sessions, not via a new curl process per session every two seconds.
+
+Per listener the total remains 64 simultaneous SOCKS5 control connections, with
+64 from loopback or 16 per external trusted source. Capacity is enforced in the
+relay, independent of the socket unit's IP filters. There is no direct WAN
+fallback. TLS/authentication, router profile management, bind addresses and
+existing private endpoint restrictions are unchanged.
+
+Use the render-only mode to inspect candidate units without touching a live router:
+
+```sh
+python3 install.py --udp --multiplex --render /tmp/lalune-multiplex-preview
+```
+
+The existing installer intentionally refuses to overwrite installed listeners.
+Do not replace an existing installation via this command. A migration and
+rollback procedure plus isolated network-namespace UDP and restart tests are
+required before production use.

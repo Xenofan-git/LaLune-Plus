@@ -44,7 +44,7 @@ def endpoint(value):
     return iface, str(address), str(network)
 
 
-def render(endpoints, port, udp=False):
+def render(endpoints, port, udp=False, multiplex=False):
     if not 1024 <= port <= 65535:
         raise ValueError('port must be 1024–65535')
     if len({it[0] for it in endpoints}) != len(endpoints) or len({it[1] for it in endpoints}) != len(endpoints):
@@ -121,6 +121,55 @@ RestrictAddressFamilies=AF_UNIX AF_INET
 RestrictSUIDSGID=yes
 '''
         labels.append(f'<li>{iface}: <code>{address}:{port}</code></li>')
+    if multiplex:
+        if not 1 <= len(endpoints) <= 16:
+            raise ValueError("multiplex supports one to sixteen endpoints")
+        service=PREFIX+"multiplex.service"
+        arguments=" ".join(binding(*x) for x in endpoints)
+        socket_names=[f"{PREFIX}{i}.socket" for i in range(len(endpoints))]
+        for i,name in enumerate(socket_names):
+            content=result[name].replace("Accept=yes\nMaxConnections=64\nMaxConnectionsPerSource="+("64" if endpoints[i][0]=="lo" else "16")+"\n",
+                                        f"Accept=no\nService={service}\nBacklog=128\n")
+            result[name]=content
+            del result[f"{PREFIX}{i}@.service"]
+        deps=" ".join(socket_names+([broker+".socket"] if udp else []))
+        extra=" --udp" if udp else ""
+        result[service]=MARKER+f"""[Unit]
+Description=LaLune multiplex SOCKS5 relay
+Requires={deps}
+After={BACKEND} {deps}
+BindsTo={BACKEND}
+JoinsNamespaceOf={BACKEND}
+[Service]
+Type=exec
+PrivateNetwork=yes
+ExecStart=/usr/bin/python3 {LIB}/multiplex.py{extra} {arguments}
+Restart=on-failure
+RestartSec=2
+LimitNOFILE=8192
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+ProtectSystem=strict
+ProtectHome=yes
+RestrictAddressFamilies=AF_UNIX AF_INET
+RestrictSUIDSGID=yes
+"""
+        if udp:
+            result[broker+".socket"]=result[broker+".socket"].replace("Accept=yes\nMaxConnections=64\n","Accept=no\nBacklog=64\n")
+            del result[broker+"@.service"]
+            result[broker+".service"]=MARKER+f"""[Service]
+Type=exec
+ExecStart=/usr/bin/python3 {LIB}/multiplex.py --broker {arguments}
+Restart=on-failure
+RestartSec=2
+LimitNOFILE=512
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+ProtectSystem=strict
+ProtectHome=yes
+RestrictAddressFamilies=AF_UNIX AF_INET
+RestrictSUIDSGID=yes
+"""
     # Only existing stylesheet classes; no inline script/style, no weakening CSP.
     html = ('<section aria-label="Входящий SOCKS5"><div class="section-header">'
             '<h3>Входящий SOCKS5</h3>' + f'<span class="tag">{port}</span></div>'
@@ -164,7 +213,7 @@ def preflight(endpoints, port, udp=False):
         raise RuntimeError('port already in use; no existing listener was modified')
 
 
-def install(endpoints, port, files, udp=False):
+def install(endpoints, port, files, udp=False, multiplex=False):
     if os.geteuid() != 0:
         raise RuntimeError('run as root')
     fd = os.open('/run/lock/lalune-share-socks5.lock', os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
@@ -173,17 +222,19 @@ def install(endpoints, port, files, udp=False):
         if not stat.S_ISREG(info.st_mode) or info.st_uid != 0 or info.st_mode & 0o077:
             raise RuntimeError('unsafe lock file')
         fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        install_locked(endpoints, port, files, udp)
+        install_locked(endpoints, port, files, udp, multiplex)
     finally:
         os.close(fd)
 
 
-def install_locked(endpoints, port, files, udp=False):
+def install_locked(endpoints, port, files, udp=False, multiplex=False):
     preflight(endpoints, port, udp)
     targets = {UNIT_DIR / k: v for k, v in files.items() if k != 'panel.inc'}
     targets[SNIPPET] = files['panel.inc']
     targets[LIB / 'relay.py'] = pathlib.Path(__file__).with_name('relay.py').read_text()
-    if udp:
+    if multiplex:
+        targets[LIB / 'multiplex.py'] = pathlib.Path(__file__).with_name('multiplex.py').read_text()
+    if udp or multiplex:
         targets[LIB / 'udp_bridge.py'] = pathlib.Path(__file__).with_name('udp_bridge.py').read_text()
     # Refuse to overwrite any existing setup, including prior unmanaged T6 units.
     if any(p.exists() or p.is_symlink() for p in targets):
@@ -227,20 +278,23 @@ def main():
     p.add_argument('--endpoint', action='append', default=[], metavar='IFACE=IP,CIDR')
     p.add_argument('--port', type=int, default=1085)
     p.add_argument('--udp', action='store_true', help='enable tunneled IPv4 UDP ASSOCIATE (requires Linux FD transfer and SO_BINDTODEVICE)')
+    p.add_argument('--multiplex', action='store_true', help='experimental shared relay process (TCP/UDP), clean installation only')
     p.add_argument('--render', type=pathlib.Path, help='generate files only; no system changes')
     args = p.parse_args()
     try:
         endpoints = [endpoint(v) for v in (args.endpoint or ['lo=127.0.0.1,127.0.0.0/8'])]
-        files = render(endpoints, args.port, args.udp)
+        files = render(endpoints, args.port, args.udp, args.multiplex)
         if args.render:
             args.render.mkdir(parents=True, exist_ok=False)
             for name, content in files.items():
                 (args.render / name).write_text(content)
             shutil.copyfile(pathlib.Path(__file__).with_name('relay.py'), args.render / 'relay.py')
-            if args.udp:
+            if args.multiplex:
+                shutil.copyfile(pathlib.Path(__file__).with_name('multiplex.py'), args.render / 'multiplex.py')
+            if args.udp or args.multiplex:
                 shutil.copyfile(pathlib.Path(__file__).with_name('udp_bridge.py'), args.render / 'udp_bridge.py')
         else:
-            install(endpoints, args.port, files, args.udp)
+            install(endpoints, args.port, files, args.udp, args.multiplex)
     except (ValueError, RuntimeError, OSError, subprocess.SubprocessError) as e:
         p.exit(1, f'ERROR: {e}\n')
 
