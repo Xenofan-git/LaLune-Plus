@@ -316,6 +316,8 @@ class Relay:
         self.state,self.udp,self.broker=state,udp,broker
         self.capacity=Capacity()
         self.tasks=set()
+        self.accepted=0
+        self.refused=0
         # Only bounded descriptor and DNS helper work uses reusable threads.
         self.helpers=concurrent.futures.ThreadPoolExecutor(max_workers=8,thread_name_prefix="udp-helper")
 
@@ -347,12 +349,20 @@ class Relay:
             peer=remote[0]
             if (client.getsockname()!=ep[1:3] or ipaddress.IPv4Address(peer) not in ep[3]
                 or not self.capacity.acquire(ep,peer)):
+                self.refused+=1
                 client.close()
                 continue
+            self.accepted+=1
             client.setblocking(False)
             task=asyncio.create_task(self.handle(client,ep,peer))
             self.tasks.add(task)
             task.add_done_callback(self.tasks.discard)
+
+    async def report(self):
+        while True:
+            print("multiplex connections active=%d accepted=%d refused=%d" %
+                  (sum(self.capacity.total.values()),self.accepted,self.refused),flush=True)
+            await asyncio.sleep(30)
 
     async def serve(self,listeners,endpoints):
         if len(listeners)!=len(endpoints):
@@ -363,7 +373,7 @@ class Relay:
             if len(matches)!=1 or matches[0] in [e for _,e in pairs]:
                 raise ValueError("unexpected inherited socket")
             pairs.append((listener,matches[0]))
-        workers=[asyncio.create_task(self.state.watch())]+[asyncio.create_task(self.accept(s,e)) for s,e in pairs]
+        workers=[asyncio.create_task(self.state.watch()),asyncio.create_task(self.report())]+[asyncio.create_task(self.accept(s,e)) for s,e in pairs]
         try:
             await asyncio.gather(*workers)
         finally:
