@@ -1,0 +1,7 @@
+proxies:
+  - name: LaLune-TUN
+    type: direct
+    udp: true
+    ip-version: ipv4
+    interface-name: lalune-tun0
+    routing-mark: 20551

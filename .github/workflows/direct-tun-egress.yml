@@ -1,0 +1,47 @@
+name: LaLune direct TUN egress
+on:
+  push:
+    paths:
+      - 'Installer/systemd-tun-egress/**'
+      - '.github/workflows/direct-tun-egress.yml'
+  pull_request:
+    paths:
+      - 'Installer/systemd-tun-egress/**'
+      - '.github/workflows/direct-tun-egress.yml'
+permissions:
+  contents: read
+jobs:
+  isolated:
+    strategy:
+      matrix:
+        runner: [ubuntu-latest, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Verify installer render and Python syntax
+        run: |
+          sh -n Installer/systemd-tun-egress/install.sh
+          Installer/systemd-tun-egress/install.sh --render /tmp/lalune-tun-render
+          python3 -m py_compile /tmp/lalune-tun-render/egress.py
+      - name: Fetch and verify exact Mihomo test binary
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -eu
+          case "$(uname -m)" in
+            x86_64) asset=mihomo-linux-amd64-compatible-v1.19.35.gz ;;
+            aarch64) asset=mihomo-linux-arm64-v1.19.35.gz ;;
+            *) exit 1 ;;
+          esac
+          mkdir -p /tmp/mihomo-tun-lab
+          cd /tmp/mihomo-tun-lab
+          digest=$(gh api repos/MetaCubeX/mihomo/releases/tags/v1.19.35 --jq ".assets[] | select(.name==\"$asset\") | .digest")
+          test -n "$digest"
+          gh release download v1.19.35 -R MetaCubeX/mihomo -p "$asset"
+          printf '%s  %s\n' "${digest#sha256:}" "$asset" | sha256sum -c -
+          gzip -dc "$asset" > mihomo
+          chmod +x mihomo
+          ./mihomo -v
+      - name: Real isolated routing, DNS, failover, reattachment and leak guard
+        run: sudo env TEST_MIHOMO=/tmp/mihomo-tun-lab/mihomo unshare -n -- python3 Installer/systemd-tun-egress/tests/native_egress.py

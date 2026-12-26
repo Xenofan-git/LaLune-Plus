@@ -1,0 +1,22 @@
+# Managed by LaLune optional TUN egress v1
+[Unit]
+Description=LaLune fail-closed host TUN egress
+Wants=lalune-router.service
+After=lalune-router.service
+Before=m-ui.service
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/python3 /usr/local/libexec/lalune-tun-egress/egress.py
+Restart=on-failure
+RestartSec=3
+NoNewPrivileges=true
+ProtectHome=true
+ProtectSystem=full
+PrivateTmp=true
+CapabilityBoundingSet=CAP_NET_ADMIN CAP_SYS_ADMIN CAP_NET_RAW
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
+TimeoutStopSec=20
+
+[Install]
+WantedBy=multi-user.target
