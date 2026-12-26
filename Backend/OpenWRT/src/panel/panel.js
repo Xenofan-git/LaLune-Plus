@@ -77,10 +77,34 @@ async function request(path, method = "GET", payload) {
   }
 }
 
+const transientMessages = new Set([
+  "vpn-message", "profile-message", "settings-message", "token-message", "log-message",
+]);
+const messageTimers = new Map();
+
 function message(id, text = "", error = false) {
   const element = byId(id);
+  clearTimeout(messageTimers.get(id));
+  messageTimers.delete(id);
   element.textContent = text;
-  element.toggleAttribute("data-error", error);
+  element.toggleAttribute("data-error", Boolean(text) && error);
+  element.toggleAttribute("data-transient", Boolean(text) && transientMessages.has(id));
+  // Keep persistent load/token status and confirmation dialogs intact.
+  if (!text || !transientMessages.has(id)) return;
+
+  const label = document.createElement("span");
+  label.textContent = text;
+  const dismiss = document.createElement("button");
+  dismiss.type = "button";
+  dismiss.className = "message-dismiss";
+  dismiss.setAttribute("aria-label", "Закрыть уведомление");
+  dismiss.title = "Закрыть уведомление";
+  dismiss.addEventListener("click", () => message(id), { once: true });
+  element.replaceChildren(label, dismiss);
+  const timer = setTimeout(() => {
+    if (messageTimers.get(id) === timer) message(id);
+  }, 5000);
+  messageTimers.set(id, timer);
 }
 
 function refreshControls() {
@@ -282,7 +306,10 @@ byId("close-profile").addEventListener("click", () => profileDialog.close());
 profileDialog.addEventListener("cancel", (event) => {
   if (busy) event.preventDefault();
 });
-profileDialog.addEventListener("close", () => profileForm.reset());
+profileDialog.addEventListener("close", () => {
+  profileForm.reset();
+  message("profile-message");
+});
 
 profileForm.addEventListener("submit", (event) => {
   event.preventDefault();

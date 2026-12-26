@@ -170,6 +170,22 @@ fieldset:disabled { opacity: 1; }
   color: var(--muted);
   overflow-wrap: anywhere;
 }
+.message[data-transient] {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: .5rem;
+}
+.message > span { min-width: 0; }
+button.message-dismiss {
+  flex: 0 0 auto;
+  min-height: 2rem;
+  min-width: 2rem;
+  padding: .1rem;
+  color: var(--text);
+  line-height: 1;
+}
+button.message-dismiss::before { content: "×"; font-size: 1.25rem; }
 .message:empty { margin: 0; }
 #load-message:not(:empty) { margin: 0 0 1rem; }
 
