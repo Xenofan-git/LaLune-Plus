@@ -107,8 +107,8 @@ async def fixture():
                             await loop.sock_sendto(sock,data,peer)
                     echo_task=asyncio.create_task(reflect())
                     try:
-                        async def request(cmd):
-                            r,w=await asyncio.open_connection("127.0.0.1",port)
+                        async def request(cmd,connect_port=port):
+                            r,w=await asyncio.open_connection("127.0.0.1",connect_port)
                             try:
                                 w.write(b"\5\1\0")
                                 await w.drain()
@@ -252,6 +252,60 @@ async def fixture():
                                             await loop.sock_sendto(u,b"invalid",proxy)
                                         await closed(c,3)
                                     print("PASS empty associations and malformed UDP cannot hold slots indefinitely",flush=True)
+                                    if os.environ.get("TEST_MIHOMO"):
+                                        # Exercise the same SOCKS5 outbound engine used by M-UI
+                                        # with the same client UDP socket after relay expiry.
+                                        with socket.socket() as probe:
+                                            probe.bind(("127.0.0.1",0))
+                                            mhport=probe.getsockname()[1]
+                                        cfg=pathlib.Path(root)/"mihomo-config.yaml"
+                                        cfg.write_text(f"""mixed-port: {mhport}
+allow-lan: false
+bind-address: 127.0.0.1
+mode: rule
+log-level: warning
+ipv6: false
+proxies:
+  - name: relay
+    type: socks5
+    server: 127.0.0.1
+    port: {port}
+    udp: true
+rules:
+  - MATCH,relay
+""")
+                                        mh_dir=pathlib.Path(root)/"mihomo"
+                                        mh_dir.mkdir()
+                                        with open(pathlib.Path(root)/"mihomo.log","w+") as mhlog:
+                                            mh=subprocess.Popen([os.environ["TEST_MIHOMO"],"-d",str(mh_dir),"-f",str(cfg)],stdout=mhlog,stderr=subprocess.STDOUT)
+                                            try:
+                                                for _ in range(50):
+                                                    if mh.poll() is not None:
+                                                        mhlog.seek(0)
+                                                        raise RuntimeError(mhlog.read())
+                                                    try:
+                                                        rr,ww=await asyncio.open_connection("127.0.0.1",mhport)
+                                                        ww.close();await ww.wait_closed()
+                                                        break
+                                                    except OSError:
+                                                        await asyncio.sleep(.1)
+                                                else:
+                                                    raise RuntimeError("mihomo never started")
+                                                c=await request(3,mhport)
+                                                try:
+                                                    with make_udp_client() as u:
+                                                        await udp_roundtrip(1,c,u,53)
+                                                        await asyncio.sleep(3)
+                                                        await udp_roundtrip(2,c,u,53)
+                                                        await asyncio.sleep(3)
+                                                        await udp_roundtrip(3,c,u,53)
+                                                    print("PASS Mihomo reopens expired DNS association using same client UDP socket",flush=True)
+                                                finally:
+                                                    c[1].close();await c[1].wait_closed()
+                                            finally:
+                                                mh.terminate()
+                                                try:mh.wait(timeout=5)
+                                                except subprocess.TimeoutExpired:mh.kill();mh.wait()
                                 finally:
                                     dns_task.cancel()
                                     await asyncio.gather(dns_task,return_exceptions=True)
