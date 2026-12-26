@@ -59,7 +59,9 @@ jobs:
           curl -fsS http://127.0.0.1:1062/core/protocols | jq -e \
             'all(.[]; .bundled == true) and (map(.id) | sort == ["CSQTT", "CSQTT 2.1.9", "CSQTTR", "RoVS", "Soar", "ToTS"])'
           curl -fsS http://127.0.0.1:1062/panel -o "$test_home/index.html"
-          grep -Fq '<title>LaLune TUN · OpenWrt</title>' "$test_home/index.html"
+          grep -Fq '<title>LaLune TUN · Linux</title>' "$test_home/index.html"
+          grep -Fq '<span class="platform">Linux</span>' "$test_home/index.html"
+          cmp "$test_home/index.html" src/panel/index.html
           curl -fsS http://127.0.0.1:1062/panel/panel.js -o "$test_home/panel.js"
           cmp "$test_home/panel.js" src/panel/panel.js
           curl -fsS http://127.0.0.1:1062/panel/panel.css -o "$test_home/panel.css"
