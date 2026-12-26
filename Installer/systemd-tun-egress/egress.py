@@ -23,6 +23,7 @@ HOST_IP = "10.254.231.1"
 PEER_IP = "10.254.231.2"
 LINK = ipaddress.ip_network("10.254.231.0/30")
 MARK = 20551
+MARK_MASK = 0xffff
 HOST_TABLE = 20551
 VPN_TABLE = 20552
 PREF = 100
@@ -172,13 +173,13 @@ class Egress:
         # or never starts, Mihomo's interface binding plus this fence fail closed.
         assert_no_address_conflict()
         ensure_table_empty(HOST_TABLE,HOST_IF)
-        add_rule(FENCE_PREF,["fwmark",hex(MARK)],["prohibit"])
-        add_rule(PREF,["fwmark",hex(MARK)],["lookup",str(HOST_TABLE)])
+        add_rule(FENCE_PREF,["fwmark",hex(MARK)+"/"+hex(MARK_MASK)],["prohibit"])
+        add_rule(PREF,["fwmark",hex(MARK)+"/"+hex(MARK_MASK)],["lookup",str(HOST_TABLE)])
         ensure_nft("inet",HOST_NFT,f'''
  chain output_gate {{
  type filter hook output priority filter; policy accept;
- meta mark {MARK} meta nfproto ipv6 drop
- meta mark {MARK} oifname != "{HOST_IF}" drop
+ meta mark & {MARK_MASK} == {MARK} meta nfproto ipv6 drop
+ meta mark & {MARK_MASK} == {MARK} oifname != "{HOST_IF}" drop
  }}''')
         remove_owned_link()
     def attach(self,pid):

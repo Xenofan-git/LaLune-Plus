@@ -102,6 +102,9 @@ try:
     assert any("101:" in r and "lookup 123" in r for r in egress.rules())
     ip("rule","del","pref","101","lookup","123")
     e.setup_host()
+    # Real R5C Beeline guard ORs a high routing bit on M-UI output.
+    # Ensure the reserved low mark still routes and fails closed.
+    run(egress.exe('nft'),'-f','-',input='table inet test_mark_overlay { chain output { type route hook output priority mangle; policy accept; meta mark & 0xffff == 20551 meta mark set meta mark | 0x20000000; }; }')
     e.attach(vpn)
     control={"connected":True,"ip":"8.8.8.9/30"}
     egress.local_json=lambda path: {"connected":control["connected"]} if path=="/vpn/status" else {"ip":control["ip"]}
