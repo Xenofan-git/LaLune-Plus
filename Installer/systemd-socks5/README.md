@@ -83,6 +83,15 @@ relay, independent of the socket unit's IP filters. There is no direct WAN
 fallback. TLS/authentication, router profile management, bind addresses and
 existing private endpoint restrictions are unchanged.
 
+UDP associations that are idle are automatically closed and release their
+capacity slot and sockets. A DNS-only association expires after 15 seconds
+without a successfully forwarded datagram, an unused association after 30
+seconds, and any association that has carried non-DNS traffic after 180
+seconds of inactivity. Valid traffic in either direction refreshes the
+deadline; malformed packets and unrelated replies do not. TCP flows and
+VPN-loss handling are unchanged. A SOCKS client can establish a fresh
+association when it next needs to transmit.
+
 Use the render-only mode to inspect candidate units without touching a live router:
 
 ```sh

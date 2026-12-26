@@ -20,6 +20,13 @@ MAX_LOOPBACK = 128
 MAX_LAN_PEER = 16
 MAX_READ = 65536
 POLL = 1.0
+# SOCKS5 UDP associations may be held open by clients after a datagram
+# exchange. Release idle associations, not active flows. DNS-only flows
+# can expire sooner; once non-DNS traffic is forwarded, use the longer
+# timeout for the entire association.
+UDP_EMPTY_IDLE = 30.0
+UDP_DNS_IDLE = 15.0
+UDP_IDLE = 180.0
 
 
 class UnixHTTP(http.client.HTTPConnection):
@@ -243,10 +250,15 @@ async def udp(client,req,tun,helpers,broker=bridge.BROKER,resolve=bridge.dns_que
             control=asyncio.create_task(loop.sock_recv(client,1))
             ingress=asyncio.create_task(loop.sock_recvfrom(incoming,65535))
             egress=asyncio.create_task(loop.sock_recvfrom(outgoing,65535))
+            idle_deadline=time.monotonic()+UDP_EMPTY_IDLE
+            dns_only=True
             try:
                 while True:
-                    done,_=await asyncio.wait((control,ingress,egress),return_when=asyncio.FIRST_COMPLETED)
-                    if control in done:
+                    remaining=idle_deadline-time.monotonic()
+                    if remaining<=0:
+                        return
+                    done,_=await asyncio.wait((control,ingress,egress),timeout=remaining,return_when=asyncio.FIRST_COMPLETED)
+                    if not done or control in done:
                         return
                     if ingress in done:
                         data,source=ingress.result()
@@ -271,12 +283,15 @@ async def udp(client,req,tun,helpers,broker=bridge.BROKER,resolve=bridge.dns_que
                                         pinned=source
                                         targets[dest]=now+60
                                         await loop.sock_sendto(outgoing,payload,dest)
+                                        dns_only=dns_only and port==53
+                                        idle_deadline=time.monotonic()+(UDP_DNS_IDLE if dns_only else UDP_IDLE)
                             except (ValueError,OSError,UnicodeError):pass
                     if egress in done:
                         data,source=egress.result()
                         egress=asyncio.create_task(loop.sock_recvfrom(outgoing,65535))
                         if pinned and len(data)<=bridge.MAX_PACKET-10 and targets.get(source,0)>time.monotonic():
                             await loop.sock_sendto(incoming,b"\0\0\0\x01"+socket.inet_aton(source[0])+struct.pack("!H",source[1])+data,pinned)
+                            idle_deadline=time.monotonic()+(UDP_DNS_IDLE if dns_only else UDP_IDLE)
             finally:
                 for task in (control,ingress,egress):task.cancel()
                 await asyncio.gather(control,ingress,egress,return_exceptions=True)

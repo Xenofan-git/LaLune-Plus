@@ -61,6 +61,11 @@ async def relay_child(fd,path,statefile):
                 await w.wait_closed()
     if "TEST_LOOPBACK_CAP" in os.environ:
         m.MAX_LOOPBACK=int(os.environ["TEST_LOOPBACK_CAP"])
+    # Only the isolated fixture shortens production idle durations.
+    if m.MAX_LOOPBACK==128:
+        m.UDP_EMPTY_IDLE=6.0
+        m.UDP_DNS_IDLE=2.0
+        m.UDP_IDLE=8.0
     server=await asyncio.start_server(backend,"127.0.0.1",12345,backlog=256)
     relay=m.Relay(m.State(udp=True,reader=reader),udp=True,broker=path)
     async with server:
@@ -95,11 +100,11 @@ async def fixture():
                     echo.bind(("8.8.8.8",0));echo.setblocking(False)
                     target_port=echo.getsockname()[1]
                     loop=asyncio.get_running_loop()
-                    async def reflect():
+                    async def reflect(sock=echo):
                         while True:
-                            data,peer=await loop.sock_recvfrom(echo,65535)
+                            data,peer=await loop.sock_recvfrom(sock,65535)
                             assert peer[0]=="8.8.8.9",peer
-                            await loop.sock_sendto(echo,data,peer)
+                            await loop.sock_sendto(sock,data,peer)
                     echo_task=asyncio.create_task(reflect())
                     try:
                         async def request(cmd):
@@ -140,11 +145,11 @@ async def fixture():
                             assert await asyncio.wait_for(r.read(),3)==b""
                             w.close()
                             await w.wait_closed()
-                        async def udp_roundtrip(index,c,client):
+                        async def udp_roundtrip(index,c,client,dest_port=target_port):
                             _,_,response=c
                             proxy=(socket.inet_ntoa(response[4:8]),struct.unpack("!H",response[8:10])[0])
                             body=("payload-"+str(index)).encode()
-                            payload=b"\0\0\0\1"+socket.inet_aton("8.8.8.8")+struct.pack("!H",target_port)+body
+                            payload=b"\0\0\0\1"+socket.inet_aton("8.8.8.8")+struct.pack("!H",dest_port)+body
                             await loop.sock_sendto(client,payload,proxy)
                             data,source=await asyncio.wait_for(loop.sock_recvfrom(client,65535),5)
                             assert source==proxy and data==payload
@@ -183,6 +188,73 @@ async def fixture():
                         idle_w.close();await idle_w.wait_closed()
                         one=await request(1);await tcp_roundtrip(one);await finish(one)
                         print("PASS handshake timeout releases slot and subsequent TCP works",flush=True)
+                        if cap==128:
+                            def make_udp_client():
+                                client=socket.socket(socket.AF_INET,socket.SOCK_DGRAM)
+                                client.bind(("127.0.0.1",0))
+                                client.setblocking(False)
+                                return client
+                            async def closed(c,seconds):
+                                r,w,_=c
+                                assert await asyncio.wait_for(r.read(),seconds)==b""
+                                w.close();await w.wait_closed()
+                            with socket.socket(socket.AF_INET,socket.SOCK_DGRAM) as dns:
+                                dns.bind(("8.8.8.8",53));dns.setblocking(False)
+                                dns_task=asyncio.create_task(reflect(dns))
+                                try:
+                                    # 128 DNS exchanges occupy all slots, then idle expiry frees them.
+                                    baseline=usage()
+                                    controls=await asyncio.gather(*(request(3) for _ in range(128)))
+                                    clients=[make_udp_client() for _ in controls]
+                                    try:
+                                        await refused()
+                                        await asyncio.gather(*(udp_roundtrip(i,c,u,53) for i,(c,u) in enumerate(zip(controls,clients))))
+                                        await asyncio.gather(*(closed(c,5) for c in controls))
+                                    finally:
+                                        for c,u in zip(controls,clients):
+                                            c[1].close();await c[1].wait_closed();u.close()
+                                    await asyncio.sleep(.3)
+                                    after=usage()
+                                    assert after["fds"]<=baseline["fds"]+2,(baseline,after)
+                                    one=await request(1);await tcp_roundtrip(one);await finish(one)
+                                    print("PASS all 128 idle DNS associations expire and release slots/fds",baseline,after,flush=True)
+                                    # Active DNS traffic refreshes the short timeout.
+                                    c=await request(3)
+                                    with make_udp_client() as u:
+                                        for i in range(5):
+                                            await udp_roundtrip(i,c,u,53)
+                                            await asyncio.sleep(.65)
+                                        await closed(c,5)
+                                    print("PASS active DNS preserved beyond idle deadline",flush=True)
+                                    # A mixed association stays on the longer timeout, even after
+                                    # a subsequent DNS packet. Activity refreshes that timeout.
+                                    c=await request(3)
+                                    with make_udp_client() as u:
+                                        await udp_roundtrip(1,c,u,53)
+                                        await udp_roundtrip(2,c,u)
+                                        await udp_roundtrip(3,c,u,53)
+                                        await asyncio.sleep(3)
+                                        await udp_roundtrip(4,c,u)
+                                        await asyncio.sleep(3)
+                                        await udp_roundtrip(5,c,u)
+                                        await closed(c,11)
+                                    print("PASS mixed/active UDP uses long timeout then expires",flush=True)
+                                    # Empty associations are also bounded; malformed packets
+                                    # cannot extend the DNS deadline.
+                                    c=await request(3)
+                                    await closed(c,9)
+                                    c=await request(3)
+                                    with make_udp_client() as u:
+                                        await udp_roundtrip(1,c,u,53)
+                                        proxy=(socket.inet_ntoa(c[2][4:8]),struct.unpack("!H",c[2][8:10])[0])
+                                        for _ in range(4):
+                                            await asyncio.sleep(.7)
+                                            await loop.sock_sendto(u,b"invalid",proxy)
+                                        await closed(c,3)
+                                    print("PASS empty associations and malformed UDP cannot hold slots indefinitely",flush=True)
+                                finally:
+                                    dns_task.cancel()
+                                    await asyncio.gather(dns_task,return_exceptions=True)
                         # New associations fail closed after VPN off.
                         pathlib.Path(statefile).write_text("off")
                         await asyncio.sleep(1.5)
