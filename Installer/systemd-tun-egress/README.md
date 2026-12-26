@@ -1,4 +1,13 @@
-# Optional direct TUN egress (Linux systemd)
+# LaLune TUN — дополнительный прямой выход (Linux systemd)
+
+Опциональный модуль для существующей изолированной службы `lalune-router.service`.
+Даёт M-UI отдельный IPv4-интерфейс `lalune-tun0` для передачи трафика к активному VPN
+через `lalune0` без промежуточного SOCKS5. По умолчанию не включён.
+При потере VPN выход блокируется, существующие подключения, конфигурация,
+службы и маршруты хоста не изменяются. Перед использованием проверьте
+его на реальном VPN.
+
+## Optional direct TUN egress (English)
 
 This extension is independent of the existing SOCKS5 installer and is not
 enabled by default. It requires the isolated `lalune-router.service` and a

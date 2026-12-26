@@ -1,6 +1,8 @@
-# LaLune
+# LaLune TUN
 
 <img src="https://count.owenewans.org/Endlad2/LaLune?theme=moebooru&notitle" alt="count" />
+
+Форк [оригинального LaLune](https://github.com/Endlad2/LaLune), дополненный для Linux-шлюзов режимом прямого выхода через TUN и стабильным SOCKS5.
 
 Кроссплатформенный VPN-клиент для протоколов **CSQTT**, **ToTS** и **Jorey**. Единый Flutter UI,
 платформенные бэкенды на Rust / Kotlin / Swift, поддержка десктопа,
@@ -8,14 +10,24 @@
 
 ## Что это
 
-LaLune — клиент для обхода блокировок на базе протокола
+LaLune TUN основан на клиенте LaLune для обхода блокировок на базе протокола
 [CSQTT](https://github.com/Endlad2/csqtt-core). Трафик маскируется под
 VK Calls, TURN используется для обхода NAT, WRAP — для шифрования,
 обфускация скрывает сигнатуру.
 
-## Дополнение нашего форка: постоянный SOCKS5 (Linux/systemd)
+## Дополнения форка для Linux/systemd
+
+### Прямой выход через TUN (экспериментальный)
+
+[Описание режима, установка и ограничения](Installer/systemd-tun-egress/README.md): дополнительный выход для M-UI через отдельный интерфейс `lalune-tun0` к существующему туннелю `lalune0`, без промежуточного SOCKS5. Режим выключен по умолчанию и не меняет текущие профили, правила маршрутизации и службы. При недоступности туннеля выход блокируется вместо прямого подключения. Перед эксплуатацией требуется испытание на реальном VPN.
+
+### Постоянный SOCKS5
 
 [Установка и ограничения](Installer/systemd-socks5/README.md): стабильный порт для уже установленного изолированного router backend, отдельные разрешённые LAN/Tailscale-адреса и информация в защищённой веб-панели. Без изменения маршрутизации хоста и без второго ядра. Это не заменяет штатную установку самого LaLune.
+
+### English summary
+
+**LaLune TUN** is a fork of [LaLune](https://github.com/Endlad2/LaLune) focused on Linux VPN gateways. The optional experimental [direct TUN egress](Installer/systemd-tun-egress/README.md) makes an existing isolated VPN tunnel available to M-UI without an intermediate SOCKS5 relay; it is disabled by default and fails closed when unavailable. The [stable SOCKS5 add-on](Installer/systemd-socks5/README.md) remains available. The display name changes only: repository URLs, upstream authorship, API, service names and data paths remain unchanged. The router web panel now closes transient notifications after five seconds and supports manual dismissal.
 
 ## Платформы
 
@@ -72,7 +84,7 @@ wget -O /tmp/openwrt.sh https://raw.githubusercontent.com/Endlad2/LaLune/main/In
 `firewall4`/`nftables` и kernel NAT modules, проверяет реальную поддержку
 `masquerade`, устанавливает API и LuCI-панель, затем запускает
 `lalune-openwrt-backend` на `0.0.0.0:1062` и проверяет ответ `/ping`. В LuCI появится
-**Службы → LaLune VPN**: профили, Connect/Disconnect/Reconnect, состояние,
+**Службы → LaLune TUN**: профили, Connect/Disconnect/Reconnect, состояние,
 статистика и логи. LuCI обращается к локальному API через rpcd/ubus.
 Мобильный и desktop-клиенты продолжают управлять тем же API на TCP/1062.
 CSQTT, CSQTTR и CSQTT 2.1.9 уже встроены в backend.

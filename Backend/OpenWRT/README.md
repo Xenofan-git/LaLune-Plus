@@ -1,4 +1,4 @@
-# LaLune Backend — OpenWRT
+# LaLune TUN — Backend OpenWRT / Linux
 
 Backend для OpenWrt: aarch64, `ramips` (`mipsel_24kc`), а также x86_64, i386,
 armv7, armv5 и mips (big-endian) (см. `build-multiarch.sh` ниже; riscv64 в
@@ -93,7 +93,11 @@ curl http://127.0.0.1:1062/ping
 curl http://127.0.0.1:1062/core/protocols
 ```
 
-Панель: `http://<IP роутера>:1062/panel`.
+Панель **LaLune TUN**: `http://<IP роутера>:1062/panel`.
+Всплывающие уведомления закрываются через 5 секунд или вручную кнопкой «×».
+Постоянные статусы и окна подтверждения остаются без изменений.
+
+English: the **LaLune TUN** router panel retains the original API and data paths; transient notifications dismiss automatically after five seconds or manually.
 
 Рядом с полем «Воркеры» есть «Автовыбор воркеров» (`autoWorkers` в API
 настроек, по умолчанию выключен). Без автовыбора используется сохранённое

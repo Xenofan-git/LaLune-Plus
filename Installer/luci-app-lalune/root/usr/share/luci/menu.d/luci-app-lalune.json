@@ -1,6 +1,6 @@
 {
   "admin/services/lalune": {
-    "title": "LaLune VPN",
+    "title": "LaLune TUN",
     "order": 65,
     "action": {
       "type": "view",

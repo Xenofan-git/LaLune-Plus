@@ -171,7 +171,7 @@ return view.extend({
         });
 
         const page = E('div', { 'class': 'cbi-map' }, [
-            E('h2', {}, _('LaLune VPN')),
+            E('h2', {}, _('LaLune TUN')),
             E('div', { 'class': 'cbi-section' }, [
                 E('h3', {}, _('Connection')),
                 E('div', { 'class': 'cbi-value' }, [ E('label', { 'class': 'cbi-value-title' }, _('Status')), E('div', { 'class': 'cbi-value-field' }, [ stateText, uptimeText ]) ]),

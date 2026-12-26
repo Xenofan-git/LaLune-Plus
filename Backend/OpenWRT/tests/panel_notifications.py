@@ -17,6 +17,8 @@ def run_test(url):
         page.on("pageerror", lambda error: errors.append(error))
         page.clock.install()
         assert page.goto(url + "/panel", wait_until="domcontentloaded").ok
+        expect(page).to_have_title("LaLune TUN · OpenWrt")
+        expect(page.locator(".brand")).to_have_text("LaLune TUN")
         expect(page.locator("#add-profile")).to_be_enabled()
         expect(page.locator("#token-state")).to_have_text("Токен не загружен")
 

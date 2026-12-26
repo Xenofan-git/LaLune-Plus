@@ -1,0 +1,75 @@
+name: LaLune TUN ARM64 backend preview
+on:
+  push:
+    branches:
+      - 'feature/lalune-tun-branding-*'
+    paths:
+      - 'Backend/OpenWRT/**'
+      - 'Backend/Desktop/src/config.rs'
+      - 'Backend/*.rs'
+      - '.github/workflows/router-arm64-preview.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  arm64-preview:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-unknown-linux-musl
+      - name: Install existing OpenWRT builder dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends curl zstd zip unzip cmake jq qemu-user binutils
+      - name: Identify build tools
+        id: tools
+        run: echo "id=$(rustc -vV | sha256sum | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+      - uses: actions/cache@v4
+        with:
+          path: .cache/openwrt-ci/cores.zip
+          key: openwrt-cores-aarch64-${{ steps.tools.outputs.id }}-${{ hashFiles('Backend/OpenWRT/build.sh', 'Backend/OpenWRT/build-thirdparty-cores.sh', 'Backend/OpenWRT/*portability.py', 'Backend/OpenWRT/fetch-sdk.sh', 'Core/Soar/Cargo.*', 'Core/Soar/build.rs', 'Core/Soar/src/**') }}
+      - name: Build static OpenWRT backend with original bundled protocols
+        working-directory: Backend/OpenWRT
+        env:
+          OPENWRT_SDK_ARMSR_DRIVE_IDS: ${{ vars.OPENWRT_SDK_ARMSR_DRIVE_IDS || '1ItQmGSrW-kIit2qkCZGbTLO4N9bVWaqa 1DInTBoivm4B60qcuHc78uBdB7Anr5hSl 16aBBzfqFkRB8VGBilxSB48e8aYp25xp2' }}
+          LALUNE_OPENWRT_CORE_CACHE: ${{ github.workspace }}/.cache/openwrt-ci/cores.zip
+        run: bash ./build.sh
+      - name: Verify ARM64 ELF and panel API in QEMU
+        working-directory: Backend/OpenWRT
+        run: |
+          set -euo pipefail
+          file output/lalune-openwrt-backend
+          unzip -t output/lalune-openwrt-cores-aarch64.zip
+          test_home=$(mktemp -d)
+          qemu-aarch64 -E HOME="$test_home" output/lalune-openwrt-backend >"$test_home/backend.log" 2>&1 &
+          backend_pid=$!
+          trap 'kill "$backend_pid" 2>/dev/null || true; wait "$backend_pid" || true; cat "$test_home/backend.log"; rm -rf "$test_home"' EXIT
+          for attempt in {1..30}; do
+            if curl -fsS -o "$test_home/ping.json" http://127.0.0.1:1062/ping; then break; fi
+            kill -0 "$backend_pid"
+            sleep 1
+          done
+          jq -e '.ok and .platform == "openwrt" and .arch == "aarch64"' "$test_home/ping.json"
+          curl -fsS http://127.0.0.1:1062/core/protocols | jq -e \
+            'all(.[]; .bundled == true) and (map(.id) | sort == ["CSQTT", "CSQTT 2.1.9", "CSQTTR", "RoVS", "Soar", "ToTS"])'
+          curl -fsS http://127.0.0.1:1062/panel -o "$test_home/index.html"
+          grep -Fq '<title>LaLune TUN · OpenWrt</title>' "$test_home/index.html"
+          curl -fsS http://127.0.0.1:1062/panel/panel.js -o "$test_home/panel.js"
+          cmp "$test_home/panel.js" src/panel/panel.js
+          curl -fsS http://127.0.0.1:1062/panel/panel.css -o "$test_home/panel.css"
+          cmp "$test_home/panel.css" src/panel/panel.css
+          (cd output && sha256sum lalune-openwrt-backend lalune-openwrt-cores-aarch64.zip > SHA256SUMS)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: lalune-openwrt-arm64-preview
+          path: |
+            Backend/OpenWRT/output/lalune-openwrt-backend
+            Backend/OpenWRT/output/lalune-openwrt-cores-aarch64.zip
+            Backend/OpenWRT/output/SHA256SUMS
+          if-no-files-found: error
