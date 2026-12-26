@@ -10,13 +10,18 @@ on:
       - '.github/workflows/socks5-multiplex.yml'
 jobs:
   test:
-    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        runner: [ubuntu-latest, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.runner }}
     steps:
       - uses: actions/checkout@v4
       - name: Unit, TCP and connection limit tests
         run: sudo python3 -m unittest discover -s Installer/systemd-socks5/tests -v
       - name: Native isolated TCP control, UDP descriptor handoff and VPN loss
-        run: sudo unshare -n -- python3 Installer/systemd-socks5/tests/native_namespace_fixture.py
+        run: |
+          sudo env TEST_LOOPBACK_CAP=64 unshare -n -- python3 Installer/systemd-socks5/tests/native_namespace_fixture.py
+          sudo unshare -n -- python3 Installer/systemd-socks5/tests/native_namespace_fixture.py
       - name: Render shared service files
         run: |
           python3 Installer/systemd-socks5/install.py --udp --multiplex --render /tmp/lalune-multiplex-preview

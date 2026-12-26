@@ -77,8 +77,8 @@ runs in one separate, host-network process, preserving the existing privileged
 boundary. The backend control status is fetched once per polling cycle for all
 sessions, not via a new curl process per session every two seconds.
 
-Per listener the total remains 64 simultaneous SOCKS5 control connections, with
-64 from loopback or 16 per external trusted source. Capacity is enforced in the
+The multiplex loopback listener allows 128 simultaneous SOCKS5 control connections.
+External listeners retain 64 total and 16 per trusted source. Capacity is enforced in the
 relay, independent of the socket unit's IP filters. There is no direct WAN
 fallback. TLS/authentication, router profile management, bind addresses and
 existing private endpoint restrictions are unchanged.

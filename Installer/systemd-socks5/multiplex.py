@@ -16,6 +16,7 @@ import time
 import udp_bridge as bridge
 
 MAX_PER_ENDPOINT = 64
+MAX_LOOPBACK = 128
 MAX_LAN_PEER = 16
 MAX_READ = 65536
 POLL = 1.0
@@ -287,9 +288,10 @@ class Capacity:
         self.peers = collections.Counter()
 
     def acquire(self,endpoint,peer):
-        limit = MAX_PER_ENDPOINT if endpoint[0]=="lo" else MAX_LAN_PEER
+        total_limit = MAX_LOOPBACK if endpoint[0]=="lo" else MAX_PER_ENDPOINT
+        limit = total_limit if endpoint[0]=="lo" else MAX_LAN_PEER
         key = (endpoint,peer)
-        if self.total[endpoint] >= MAX_PER_ENDPOINT or self.peers[key] >= limit:
+        if self.total[endpoint] >= total_limit or self.peers[key] >= limit:
             return False
         self.total[endpoint]+=1
         self.peers[key]+=1

@@ -14,11 +14,14 @@ class Capacity(unittest.TestCase):
         lo=bridge.endpoint("lo,127.0.0.1,1085,127.0.0.0/8")
         lan=bridge.endpoint("eth0,192.168.1.2,1085,192.168.1.0/24")
         c=m.Capacity()
-        self.assertTrue(all(c.acquire(lo,"127.0.0.1") for _ in range(64)))
+        self.assertTrue(all(c.acquire(lo,"127.0.0.1") for _ in range(128)))
         self.assertFalse(c.acquire(lo,"127.0.0.1"))
         self.assertTrue(all(c.acquire(lan,"192.168.1.3") for _ in range(16)))
         self.assertFalse(c.acquire(lan,"192.168.1.3"))
         self.assertTrue(c.acquire(lan,"192.168.1.4"))
+        for peer, count in (("192.168.1.4",15),("192.168.1.5",16),("192.168.1.6",16)):
+            self.assertTrue(all(c.acquire(lan,peer) for _ in range(count)))
+        self.assertFalse(c.acquire(lan,"192.168.1.7"))
         c.release(lo,"127.0.0.1")
         self.assertTrue(c.acquire(lo,"127.0.0.1"))
 
@@ -123,10 +126,10 @@ class TCP(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(await r.readexactly(10),b"\x05\x00\x00\x01"+bytes(6))
         return r,w
 
-    async def test_parallel_64_and_halfclose(self):
+    async def test_parallel_128_and_halfclose(self):
         await self.start_actual()
-        clients=await asyncio.gather(*(self.connect() for _ in range(64)))
-        self.assertEqual(self.relay.capacity.total[self.ep],64)
+        clients=await asyncio.gather(*(self.connect() for _ in range(128)))
+        self.assertEqual(self.relay.capacity.total[self.ep],128)
         async def roundtrip(n,client):
             r,w=client
             data=(str(n)*100).encode()
@@ -139,16 +142,20 @@ class TCP(unittest.IsolatedAsyncioTestCase):
             await w.wait_closed()
         await asyncio.wait_for(asyncio.gather(*(roundtrip(i,c) for i,c in enumerate(clients))),10)
 
-    async def test_65th_connection_refused_then_recovers(self):
+    async def test_129th_connection_refused_then_recovers(self):
         await self.start_actual()
-        clients=await asyncio.gather(*(self.connect() for _ in range(64)))
+        clients=await asyncio.gather(*(self.connect() for _ in range(128)))
         r,w=await asyncio.open_connection("127.0.0.1",self.port)
         self.assertEqual(await asyncio.wait_for(r.read(),2),b"")
         w.close()
         await w.wait_closed()
-        for _,w in clients:
+        async def finish(client):
+            r,w=client
+            w.write_eof()
+            self.assertEqual(await r.read(),b"END")
             w.close()
             await w.wait_closed()
+        await asyncio.gather(*(finish(c) for c in clients))
         await asyncio.sleep(.3)
         r,w=await self.connect()
         w.close()
