@@ -50,7 +50,7 @@ for port in (53,10053):
 http.server.ThreadingHTTPServer(("8.8.8.8",8080),H).serve_forever()
 '''
 def http(port,path='/x',timeout=4):
-    return subprocess.run(['curl','-sS','--max-time',str(timeout),'-x',f'http://127.0.0.1:{port}',f'http://8.8.8.8:8080{path}'],capture_output=True,text=True)
+    return subprocess.run(['curl','-sS','--noproxy','','--max-time',str(timeout),'-x',f'http://127.0.0.1:{port}',f'http://8.8.8.8:8080{path}'],capture_output=True,text=True)
 def get_http(port,expected):
     x=http(port);assert x.returncode==0 and x.stdout==expected,(port,x.returncode,x.stdout,x.stderr)
 def recvexact(s,n):
@@ -116,6 +116,14 @@ try:
     assert not ip('route','show','default',pid=wan).strip()
     spawn(['nsenter','-t',str(exitns),'-n','--',sys.executable,'-c',server_src,'VPN'],stdout=subprocess.DEVNULL)
     spawn(['nsenter','-t',str(wan),'-n','--',sys.executable,'-c',server_src,'WAN'],stdout=subprocess.DEVNULL)
+    # ARM runners can report the Mihomo API ready before fixture HTTP servers bind.
+    # Verify both endpoints independently before running the proxy assertions.
+    for ns_pid, expected in ((exitns,'VPN'),(wan,'WAN')):
+        for _ in range(50):
+            check=subprocess.run(['nsenter','-t',str(ns_pid),'-n','--','curl','--noproxy','*','-fsS','--max-time','1','http://8.8.8.8:8080/x'],capture_output=True,text=True)
+            if check.returncode==0 and check.stdout==expected:break
+            time.sleep(.1)
+        else:raise AssertionError(('fixture HTTP server not ready',expected,check.stdout,check.stderr))
     with tempfile.TemporaryDirectory() as d:
         cfg=pathlib.Path(d)/'config.yaml'
         cfg.write_text('''mode: rule
@@ -170,7 +178,10 @@ rules:
                 try:group();break
                 except Exception:time.sleep(.1)
             else:raise RuntimeError('Mihomo unavailable')
-            get_http(22091,'VPN');get_http(22092,'WAN')
+            try:
+                get_http(22091,'VPN');get_http(22092,'WAN')
+            except AssertionError:
+                log.seek(0);print(log.read(),flush=True);raise
             udp(22091,53,'VPN');udp(22091,10053,'VPN');udp(22092,53,'WAN')
             print('PASS real Mihomo TCP and UDP port 53/10053 via correct egress',flush=True)
             wait_group('LaLune-TUN');print('PASS fallback selects VPN when healthy',flush=True)
