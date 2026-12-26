@@ -50,7 +50,7 @@ for port in (53,10053):
 http.server.ThreadingHTTPServer(("8.8.8.8",8080),H).serve_forever()
 '''
 def http(port,path='/x',timeout=4):
-    return subprocess.run(['curl','-sS','--noproxy','','--max-time',str(timeout),'-x',f'http://127.0.0.1:{port}',f'http://8.8.8.8:8080{path}'],capture_output=True,text=True)
+    return subprocess.run(['curl','-fsS','--noproxy','','--max-time',str(timeout),'-x',f'http://127.0.0.1:{port}',f'http://8.8.8.8:8080{path}'],capture_output=True,text=True)
 def get_http(port,expected):
     x=http(port);assert x.returncode==0 and x.stdout==expected,(port,x.returncode,x.stdout,x.stderr)
 def recvexact(s,n):
@@ -130,7 +130,7 @@ try:
     with tempfile.TemporaryDirectory() as d:
         cfg=pathlib.Path(d)/'config.yaml'
         cfg.write_text('''mode: rule
-log-level: warning
+log-level: info
 allow-lan: false
 ipv6: false
 external-controller: 127.0.0.1:22094
@@ -181,10 +181,16 @@ rules:
                 try:group();break
                 except Exception:time.sleep(.1)
             else:raise RuntimeError('Mihomo unavailable')
-            try:
-                get_http(22091,'VPN');get_http(22092,'WAN')
-            except AssertionError:
-                log.seek(0);print(log.read(),flush=True);raise
+            # The controller can accept requests before data-plane listeners are initialized.
+            # Allow a bounded startup interval, never retry subsequent traffic assertions.
+            until=time.monotonic()+8
+            while True:
+                try:
+                    get_http(22091,'VPN');get_http(22092,'WAN');break
+                except AssertionError:
+                    if time.monotonic()>=until:
+                        log.seek(0);print(log.read(),flush=True);raise
+                    time.sleep(.2)
             udp(22091,53,'VPN');udp(22091,10053,'VPN');udp(22092,53,'WAN')
             print('PASS real Mihomo TCP and UDP port 53/10053 via correct egress',flush=True)
             wait_group('LaLune-TUN');print('PASS fallback selects VPN when healthy',flush=True)
