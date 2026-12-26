@@ -23,6 +23,23 @@ def run_test(url):
         expect(page.locator("#add-profile")).to_be_enabled()
         expect(page.locator("#token-state")).to_have_text("Токен не загружен")
 
+        # Native token chooser must remain readable even while disabled.
+        token_file = page.locator("#token-file")
+        expect(token_file).to_be_enabled()
+        style = lambda: token_file.evaluate("""e => {
+            const c = getComputedStyle(e, '::file-selector-button');
+            return {bg:c.backgroundColor, fg:c.color, radius:c.borderRadius};
+        }""")
+        assert style()["bg"] == "rgb(247, 232, 78)" and style()["fg"] == "rgb(25, 23, 6)", style()
+        assert float(style()["radius"].removesuffix("px")) >= 4
+        token_file.evaluate("e => e.disabled = true")
+        assert style()["fg"] == "rgb(213, 213, 229)", style()
+        assert style()["bg"] == "rgb(53, 55, 74)", style()
+        token_file.evaluate("e => e.disabled = false")
+        token_file.focus()
+        assert token_file.evaluate("e => document.activeElement === e")
+
+
         # Success is visible until around five seconds, then automatically clears.
         save = page.get_by_role("button", name="Сохранить настройки")
         save.click()

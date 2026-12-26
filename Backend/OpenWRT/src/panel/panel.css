@@ -138,6 +138,31 @@ textarea { resize: vertical; }
 input[type="checkbox"] { margin: 0 .25rem 0 0; accent-color: var(--accent); }
 input[type="file"] { font-size: .9rem; }
 
+/* The native file picker needs explicit text color in dark Chromium.
+   Keep the browser's accessible file selection and disabled semantics. */
+#token-file { padding: .32rem .45rem; color: var(--muted); }
+#token-file::file-selector-button {
+  min-height: 2.2rem; margin-right: .65rem; padding: .38rem .72rem;
+  border: 1px solid var(--accent); border-radius: .36rem;
+  background: var(--accent); color: #191706;
+  font: inherit; font-weight: 640; cursor: pointer;
+}
+#token-file::-webkit-file-upload-button {
+  min-height: 2.2rem; margin-right: .65rem; padding: .38rem .72rem;
+  border: 1px solid var(--accent); border-radius: .36rem;
+  background: var(--accent); color: #191706;
+  font: inherit; font-weight: 640; cursor: pointer;
+}
+#token-file:not(:disabled)::file-selector-button:hover { background: #fff28a; border-color: #fff28a; }
+#token-file:not(:disabled)::-webkit-file-upload-button:hover { background: #fff28a; border-color: #fff28a; }
+#token-file:disabled { opacity: 1; cursor: default; }
+#token-file:disabled::file-selector-button {
+  background: #35374a; border-color: #55586c; color: #d5d5e5; cursor: default;
+}
+#token-file:disabled::-webkit-file-upload-button {
+  background: #35374a; border-color: #55586c; color: #d5d5e5; cursor: default;
+}
+
 button {
   min-height: 2.65rem;
   padding: .5rem .78rem;
