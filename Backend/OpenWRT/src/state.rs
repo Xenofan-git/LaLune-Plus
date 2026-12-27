@@ -99,11 +99,11 @@ impl AppState {
     pub(crate) async fn new_in(app_dir: PathBuf) -> Result<Self> {
         std::fs::create_dir_all(&app_dir)?;
 
-        // Existing profiles retain their Share VPN setting. A missing gate defaults on;
+        // Existing profiles retain their Share VPN setting. A missing gate defaults off;
         // invalid/unreadable files fail closed instead of silently exposing a proxy.
         let socks5_enabled = match std::fs::read_to_string(app_dir.join("socks5-enabled.json")) {
             Ok(raw) => serde_json::from_str::<bool>(&raw).unwrap_or(false),
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => true,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => false,
             Err(_) => false,
         };
         let configs_path = app_dir.join("configs.db");

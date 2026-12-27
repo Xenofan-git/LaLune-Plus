@@ -16,7 +16,7 @@ PROFILE = {"id": 7, "name": "<img src=x>", "peer": "example.test:7000", "protoco
 class Router(BaseHTTPRequestHandler):
     selected = None
     connected = False
-    socks5_enabled = True
+    socks5_enabled = False
     token = False
     settings = {"authMode": "manual", "externalHashesUrl": "", "workers": 9,
                 "autoWorkers": False, "autoApiWorkers": 9}
@@ -118,7 +118,10 @@ def smoke_test(url):
         assert ("PUT", "/configs/selected", {"id": 7}) in Router.writes
         assert ("POST", "/vpn/connect", {"configId": 7}) in Router.writes
         switch = page.get_by_role("switch", name="SOCKS5")
-        expect(switch).to_be_checked()
+        expect(switch).not_to_be_checked()
+        expect(page.locator("#socks5-state")).to_have_text("Выкл. / Off")
+        switch.check()
+        expect(page.locator("#socks5-state")).to_have_text("Вкл. / On")
         switch.uncheck()
         expect(page.locator("#socks5-state")).to_have_text("Выкл. / Off")
         assert ("PUT", "/settings/socks5Enabled", False) in Router.writes
