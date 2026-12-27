@@ -240,3 +240,12 @@ dialog::backdrop { background: rgb(7 7 12 / 76%); }
 @media (max-width: 23rem) {
   .fields { grid-template-columns: minmax(0, 1fr); }
 }
+
+.socks5-control { margin-top: .8rem; }
+.socks5-control label { display: inline-flex; align-items: center; gap: .75rem; margin-right: .6rem; }
+#socks5-enabled { appearance: none; width: 2.8rem; height: 1.5rem; border-radius: 1rem; border: 1px solid currentColor; background: #687181; cursor: pointer; position: relative; vertical-align: middle; }
+#socks5-enabled::before { content: ""; position: absolute; top: .15rem; left: .15rem; width: 1.1rem; height: 1.1rem; border-radius: 50%; background: white; }
+#socks5-enabled:checked { background: #08745a; }
+#socks5-enabled:checked::before { transform: translateX(1.25rem); }
+#socks5-enabled:focus-visible { outline: 2px solid currentColor; outline-offset: 3px; }
+#socks5-enabled:disabled { cursor: default; opacity: .65; }

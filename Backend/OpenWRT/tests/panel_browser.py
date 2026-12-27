@@ -16,6 +16,7 @@ PROFILE = {"id": 7, "name": "<img src=x>", "peer": "example.test:7000", "protoco
 class Router(BaseHTTPRequestHandler):
     selected = None
     connected = False
+    socks5_enabled = True
     token = False
     settings = {"authMode": "manual", "externalHashesUrl": "", "workers": 9,
                 "autoWorkers": False, "autoApiWorkers": 9}
@@ -53,6 +54,8 @@ class Router(BaseHTTPRequestHandler):
                 "connected": self.connected,
                 "state": "connected" if self.connected else "disconnected",
                 "uptimeSec": 9,
+                "socks5Enabled": self.socks5_enabled,
+                "socks5Port": 1085 if self.connected and self.socks5_enabled else 0,
             },
             "/vk/token/state": {"hasToken": self.token},
             "/logs/tail?source=core&lines=100": ["[CORE] <script>"],
@@ -79,6 +82,8 @@ class Router(BaseHTTPRequestHandler):
                 cls.selected = None
             case "/configs/selected":
                 cls.selected = body["id"]
+            case "/settings/socks5Enabled":
+                cls.socks5_enabled = body
             case "/settings":
                 cls.settings.update(body)
             case "/vpn/connect":
@@ -112,6 +117,18 @@ def smoke_test(url):
         expect(page.locator("#vpn-state")).to_have_text("Подключено")
         assert ("PUT", "/configs/selected", {"id": 7}) in Router.writes
         assert ("POST", "/vpn/connect", {"configId": 7}) in Router.writes
+        switch = page.get_by_role("switch", name="SOCKS5")
+        expect(switch).to_be_checked()
+        switch.uncheck()
+        expect(page.locator("#socks5-state")).to_have_text("Выкл. / Off")
+        assert ("PUT", "/settings/socks5Enabled", False) in Router.writes
+        expect(page.locator("#vpn-state")).to_have_text("Подключено")
+        page.reload()
+        expect(switch).not_to_be_checked()
+        switch.check()
+        expect(page.locator("#socks5-state")).to_have_text("Вкл. / On")
+        assert ("PUT", "/settings/socks5Enabled", True) in Router.writes
+        expect(page.locator("#vpn-state")).to_have_text("Подключено")
         page.get_by_role("button", name="Отключить", exact=True).click()
         expect(page.locator("#vpn-state")).to_have_text("Отключено")
 

@@ -381,6 +381,9 @@ async fn settings_reset(State(state): State<Arc<AppState>>) -> impl IntoResponse
 }
 
 async fn settings_get_key(State(state): State<Arc<AppState>>, Path(key): Path<String>) -> impl IntoResponse {
+    if key == "socks5Enabled" {
+        return Json(json!(state.socks5_enabled.load(std::sync::atomic::Ordering::Acquire))).into_response();
+    }
     let s = state.settings.read().clone();
     match s.get_field(&key) {
         Some(v) => Json(v).into_response(),
@@ -389,6 +392,27 @@ async fn settings_get_key(State(state): State<Arc<AppState>>, Path(key): Path<St
 }
 
 async fn settings_put_key(State(state): State<Arc<AppState>>, Path(key): Path<String>, Json(body): Json<Value>) -> impl IntoResponse {
+    if key == "socks5Enabled" {
+        let Some(enabled) = body.as_bool() else { return err(400, "Expected boolean"); };
+        let _lifecycle = state.vpn.lifecycle.lock().await;
+        let _operation = state.vpn.operation.lock().await;
+        let path = state.app_dir.join("socks5-enabled.json");
+        let tmp = state.app_dir.join(format!(".socks5-enabled-{}.tmp", uuid::Uuid::new_v4()));
+        let result = std::fs::write(&tmp, enabled.to_string()).and_then(|_| std::fs::rename(&tmp, &path));
+        if let Err(e) = result {
+            let _ = std::fs::remove_file(&tmp);
+            return err(500, format!("Cannot persist SOCKS5 setting: {e}"));
+        }
+        state.socks5_enabled.store(enabled, std::sync::atomic::Ordering::Release);
+        if !enabled {
+            crate::socks5::stop(&state);
+        } else if state.socks5_requested.load(std::sync::atomic::Ordering::Acquire) && !core_stopped(&state) {
+            if let Err(e) = crate::socks5::start(state.clone()) {
+                return err(500, format!("SOCKS5 enabled but listener could not start: {e}"));
+            }
+        }
+        return Json(json!({"ok":true})).into_response();
+    }
     let mut s = state.settings.read().clone();
     if let Err(e) = s.set_field(&key, body) { return err(400, e.to_string()); }
     s.device_id = state.settings.read().device_id.clone();
@@ -764,7 +788,8 @@ async fn connect_profile(state: &Arc<AppState>, config: ConfigItem, temporary: b
     *state.vpn.active_config_id.lock() = config.id;
     if !temporary { *state.selected_config.write() = Some(config); }
 
-    if settings.share_vpn {
+    state.socks5_requested.store(settings.share_vpn, std::sync::atomic::Ordering::Release);
+    if settings.share_vpn && state.socks5_enabled.load(std::sync::atomic::Ordering::Acquire) {
         match crate::socks5::start(state.clone()) {
             Ok(port) => state.log(format!("[PROXY] socks5 on port {}", port)),
             Err(e) => state.log(format!("[PROXY] failed to start: {}", e)),
@@ -864,6 +889,7 @@ fn core_stopped(state: &AppState) -> bool {
 async fn finish_vpn(state: &Arc<AppState>) {
     state.vpn.stop_tun().await;
     crate::socks5::stop(state);
+    state.socks5_requested.store(false, std::sync::atomic::Ordering::Release);
     let core = { state.core.lock().take() };
     if let Some(mut core) = core { let _ = core.kill().await; }
     state.stop_auto_api_calls().await;
@@ -998,6 +1024,7 @@ async fn vpn_status(State(state): State<Arc<AppState>>) -> impl IntoResponse {
         "message": s.message,
         "since": s.since,
         "socks5Port": socks5_port,
+        "socks5Enabled": state.socks5_enabled.load(std::sync::atomic::Ordering::Acquire),
     }))
 }
 

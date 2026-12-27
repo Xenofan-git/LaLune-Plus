@@ -48,6 +48,8 @@ pub struct AppState {
     pub socks5: Mutex<Option<tokio::task::JoinHandle<()>>>,
     /// Порт, который реально слушает SOCKS5 (0 = не запущен).
     pub socks5_port: RwLock<u16>,
+    pub socks5_enabled: std::sync::atomic::AtomicBool,
+    pub socks5_requested: std::sync::atomic::AtomicBool,
 
     pub lua: Mutex<Option<Arc<LuaRuntime>>>,
 
@@ -97,6 +99,13 @@ impl AppState {
     pub(crate) async fn new_in(app_dir: PathBuf) -> Result<Self> {
         std::fs::create_dir_all(&app_dir)?;
 
+        // Existing profiles retain their Share VPN setting. A missing gate defaults on;
+        // invalid/unreadable files fail closed instead of silently exposing a proxy.
+        let socks5_enabled = match std::fs::read_to_string(app_dir.join("socks5-enabled.json")) {
+            Ok(raw) => serde_json::from_str::<bool>(&raw).unwrap_or(false),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => true,
+            Err(_) => false,
+        };
         let configs_path = app_dir.join("configs.db");
         let settings_path = app_dir.join("settings.json");
         let logs_path = app_dir.join(FILE_NAME);
@@ -148,6 +157,8 @@ impl AppState {
             smarttunnel_running: Mutex::new(false),
             socks5: Mutex::new(None),
             socks5_port: RwLock::new(0),
+            socks5_enabled: std::sync::atomic::AtomicBool::new(socks5_enabled),
+            socks5_requested: std::sync::atomic::AtomicBool::new(false),
             lua: Mutex::new(None),
             shutdown: Notify::new(),
         })

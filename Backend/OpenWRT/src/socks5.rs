@@ -56,11 +56,17 @@ pub fn start(state: Arc<AppState>) -> Result<u16> {
 
     let state2 = state.clone();
     let handle = tokio::spawn(async move {
+        // Dropping JoinSet aborts every accepted client, not just the listener.
+        let mut clients = tokio::task::JoinSet::new();
         loop {
-            match tokio_listener.accept().await {
+            let accepted = tokio::select! {
+                accepted = tokio_listener.accept() => accepted,
+                _ = clients.join_next(), if !clients.is_empty() => continue,
+            };
+            match accepted {
                 Ok((client, peer)) => {
                     let st = state2.clone();
-                    tokio::spawn(async move {
+                    clients.spawn(async move {
                         if let Err(e) = handle_client(client).await {
                             st.log(format!("[PROXY] client {} error: {}", peer, e));
                         }

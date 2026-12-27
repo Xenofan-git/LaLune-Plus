@@ -27,6 +27,29 @@ let ready = false;
 let busy = false;
 let monitoring = false;
 let readingLogs = false;
+let socks5Known = false;
+let socks5Changing = false;
+const socks5Switch = byId("socks5-enabled");
+function renderSocks5(status) {
+  socks5Known = typeof status.socks5Enabled === "boolean";
+  if (socks5Known && !socks5Changing) socks5Switch.checked = status.socks5Enabled;
+  byId("socks5-state").textContent = !socks5Known ? "Недоступно / unavailable" :
+    !status.socks5Enabled ? "Выкл. / Off" : status.socks5Port ? "Вкл. / On" : "Вкл. · ожидание / On · waiting";
+  socks5Switch.disabled = !socks5Known || socks5Changing || busy || !ready;
+}
+socks5Switch.addEventListener("change", async () => {
+  const enabled = socks5Switch.checked;
+  socks5Changing = true;
+  socks5Switch.disabled = true;
+  try {
+    await request("/settings/socks5Enabled", "PUT", enabled);
+  } catch (error) {
+    message("vpn-message", error.message, true);
+  } finally {
+    socks5Changing = false;
+    await refreshStatus();
+  }
+});
 
 const currentProfile = () => profiles.find((profile) => profile.id === selectedId);
 const protocolAliases = { "CSQTT 2.5.1": "CSQTT", "CSQTTR 2.5.2": "CSQTTR" };
@@ -122,6 +145,7 @@ function refreshControls() {
   byId("profile-fields").disabled = busy;
   byId("settings-fields").disabled = !idle;
   tokenFile.disabled = !idle;
+  socks5Switch.disabled = !socks5Known || socks5Changing || !idle;
   byId("auth-token-note").hidden = hasToken || !(usesToken(authMode.value) || usesToken(settings.authMode));
 }
 
@@ -153,8 +177,10 @@ async function refreshStatus() {
     const state = status.connected ? "connected" : status.state;
     const known = ["connecting", "connected", "disconnected"].includes(state);
     showStatus(known ? state : "unavailable", status.uptimeSec, status.socks5Port);
+    renderSocks5(status);
   } catch {
     showStatus("unavailable");
+    renderSocks5({});
   }
 }
 

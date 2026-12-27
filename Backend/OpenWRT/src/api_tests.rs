@@ -148,3 +148,22 @@ async fn profile_dns_survives_unrelated_settings_replacement() {
     assert_eq!(stored["dns_profiles"], settings["dns_profiles"]);
     assert!(stored.get("dns_supported_types").is_none());
 }
+
+#[tokio::test]
+async fn socks5_gate_defaults_on_persists_and_does_not_change_vpn() {
+    let fixture = Fixture::new().await;
+    let initial = fixture.json("GET", "/settings", Value::Null, StatusCode::OK).await;
+    let before = fixture.json("GET", "/vpn/status", Value::Null, StatusCode::OK).await;
+    assert_eq!(before["socks5Enabled"], true);
+    fixture.json("PUT", "/settings/socks5Enabled", json!(false), StatusCode::OK).await;
+    let after = fixture.json("GET", "/vpn/status", Value::Null, StatusCode::OK).await;
+    assert_eq!(after["socks5Enabled"], false);
+    assert_eq!(after["socks5Port"], 0);
+    assert_eq!(after["state"], before["state"]);
+    assert_eq!(after["configId"], before["configId"]);
+    assert_eq!(fixture.json("GET", "/settings", Value::Null, StatusCode::OK).await, initial);
+    let reloaded = crate::state::AppState::new_in(fixture.dir.clone()).await.unwrap();
+    assert!(!reloaded.socks5_enabled.load(std::sync::atomic::Ordering::Acquire));
+    fixture.json("PUT", "/settings/socks5Enabled", json!(true), StatusCode::OK).await;
+    assert_eq!(std::fs::read_to_string(fixture.dir.join("socks5-enabled.json")).unwrap(), "true");
+}
