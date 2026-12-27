@@ -167,3 +167,26 @@ async fn socks5_gate_defaults_on_persists_and_does_not_change_vpn() {
     fixture.json("PUT", "/settings/socks5Enabled", json!(true), StatusCode::OK).await;
     assert_eq!(std::fs::read_to_string(fixture.dir.join("socks5-enabled.json")).unwrap(), "true");
 }
+
+#[tokio::test]
+async fn socks5_off_closes_listener_and_existing_client() {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let fixture = Fixture::new().await;
+    // Use an independent synthetic listener; no VPN or external network is required.
+    let state = Arc::new(crate::state::AppState::new_in(fixture.dir.clone()).await.unwrap());
+    let port = crate::socks5::start(state.clone()).unwrap();
+    let target = std::net::SocketAddr::from(([127, 0, 0, 1], port));
+    let mut client = tokio::net::TcpStream::connect(target).await.unwrap();
+    client.write_all(&[5, 1, 0]).await.unwrap();
+    let mut reply = [0u8; 2];
+    tokio::time::timeout(std::time::Duration::from_secs(2), client.read_exact(&mut reply)).await.unwrap().unwrap();
+    assert_eq!(reply, [5, 0]);
+    let app = crate::api::router(state.clone());
+    let response = app.oneshot(Request::builder().method("PUT").uri("/settings/socks5Enabled")
+        .header("content-type", "application/json").body(Body::from("false")).unwrap()).await.unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(*state.socks5_port.read(), 0);
+    let n = tokio::time::timeout(std::time::Duration::from_secs(2), client.read(&mut reply)).await.unwrap().unwrap();
+    assert_eq!(n, 0);
+    assert!(tokio::net::TcpStream::connect(target).await.is_err());
+}

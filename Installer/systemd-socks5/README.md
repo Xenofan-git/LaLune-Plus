@@ -102,3 +102,9 @@ The existing installer intentionally refuses to overwrite installed listeners.
 Do not replace an existing installation via this command. A migration and
 rollback procedure plus isolated network-namespace UDP and restart tests are
 required before production use.
+
+### SOCKS5 on/off in the Linux panel
+
+The independent SOCKS5 switch defaults on for existing installations and is persisted in the backend app directory. It does not change profile settings, restart the VPN or affect native TUN egress. Turning it off closes the backend SOCKS listener and its accepted sessions. The stable systemd ingress socket remains bound, but its relay refuses new sessions and terminates existing ones on the next status polling cycle because the backend reports zero active SOCKS port. Turning it back on restores the listener when the active profile has Share VPN enabled, without reconnecting the VPN. A previously disabled Share VPN setting is never silently enabled by upgrading or using this switch. An enabled switch with no active listener is shown as waiting.
+
+The panel switch is a proxy-access gate, not a systemd port-management interface. If the stable port must be physically unbound, separately stop/disable only the installed SOCKS socket units. Do not stop the TUN or backend.
