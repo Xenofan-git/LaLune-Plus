@@ -3,6 +3,7 @@ on:
   push:
     branches:
       - 'feature/lalune-tun-branding-*'
+      - 'feature/lalune-socks5-toggle-*'
     paths:
       - 'Backend/OpenWRT/**'
       - 'Backend/Desktop/src/config.rs'
@@ -66,6 +67,10 @@ jobs:
           cmp "$test_home/panel.js" src/panel/panel.js
           curl -fsS http://127.0.0.1:1062/panel/panel.css -o "$test_home/panel.css"
           cmp "$test_home/panel.css" src/panel/panel.css
+          curl -fsS http://127.0.0.1:1062/vpn/status | jq -e '.socks5Enabled == true and .socks5Port == 0'
+          curl -fsS -X PUT -H 'Content-Type: application/json' -d false http://127.0.0.1:1062/settings/socks5Enabled | jq -e '.ok'
+          curl -fsS http://127.0.0.1:1062/vpn/status | jq -e '.socks5Enabled == false and .socks5Port == 0 and .connected == false'
+          curl -fsS -X PUT -H 'Content-Type: application/json' -d true http://127.0.0.1:1062/settings/socks5Enabled | jq -e '.ok'
           (cd output && sha256sum lalune-openwrt-backend lalune-openwrt-cores-aarch64.zip > SHA256SUMS)
       - uses: actions/upload-artifact@v4
         with:

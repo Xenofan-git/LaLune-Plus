@@ -4,11 +4,19 @@ on:
     paths:
       - 'Backend/OpenWRT/src/panel/**'
       - 'Backend/OpenWRT/tests/panel*.py'
+      - 'Backend/OpenWRT/src/api_tests.rs'
+      - 'Backend/OpenWRT/src/api.rs'
+      - 'Backend/OpenWRT/src/state.rs'
+      - 'Backend/OpenWRT/src/socks5.rs'
       - '.github/workflows/panel-notifications.yml'
   pull_request:
     paths:
       - 'Backend/OpenWRT/src/panel/**'
       - 'Backend/OpenWRT/tests/panel*.py'
+      - 'Backend/OpenWRT/src/api_tests.rs'
+      - 'Backend/OpenWRT/src/api.rs'
+      - 'Backend/OpenWRT/src/state.rs'
+      - 'Backend/OpenWRT/src/socks5.rs'
       - '.github/workflows/panel-notifications.yml'
 jobs:
   browser:
@@ -24,3 +32,11 @@ jobs:
       - run: node --check Backend/OpenWRT/src/panel/panel.js
       - run: python Backend/OpenWRT/tests/panel_notifications.py
       - run: python Backend/OpenWRT/tests/panel_browser.py
+  backend:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - working-directory: Backend/OpenWRT
+        run: cargo test socks5_ -- --nocapture
